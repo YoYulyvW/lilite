@@ -210,6 +210,7 @@ private struct PiliGeometryChange<T: Equatable>: ViewModifier {
         }
       )
       .onPreferenceChange(PiliGeometryKey<T>.self) { new in
+        guard let new = new else { return }
         if let old = last {
           if old != new.value { last = new.value; action(old, new.value) }
         } else {
@@ -346,5 +347,48 @@ extension PiliProxyConfig {
     config.allowFailover = false
     if let username, let password { config.applyCredential(username: username, password: password) }
     return config
+  }
+}
+
+// MARK: - iOS 17 additions used by the app source
+
+#if canImport(Network)
+import Network
+#endif
+
+extension Color {
+  /// iOS 17 exposes Color.separator; iOS 16 keeps the UIKit colour.
+  static var separator: Color { Color(uiColor: .separator) }
+}
+
+extension View {
+  /// navigationDestination(item:) (iOS 17) bridged onto isPresented + the last non-nil item.
+  func piliNavigationDestination<Item: Hashable, D: View>(
+    item: Binding<Item?>, @ViewBuilder destination: @escaping (Item) -> D
+  ) -> some View {
+    modifier(PiliNavigationDestination(item: item, destination: destination))
+  }
+
+  /// onGeometryChange with a single-argument action.
+  func piliOnGeometryChange<T: Equatable>(
+    for type: T.Type, of transform: @escaping (GeometryProxy) -> T, action: @escaping (T) -> Void
+  ) -> some View {
+    piliOnGeometryChange(for: type, of: transform) { _, new in action(new) }
+  }
+}
+
+private struct PiliNavigationDestination<Item: Hashable, D: View>: ViewModifier {
+  @Binding var item: Item?
+  let destination: (Item) -> D
+  @State private var last: Item?
+
+  func body(content: Content) -> some View {
+    content
+      .navigationDestination(
+        isPresented: Binding(get: { item != nil }, set: { if !$0 { item = nil } })
+      ) {
+        Group { if let shown = item ?? last { destination(shown) } }
+      }
+      .onChange(of: item) { value in if let value { last = value } }
   }
 }

@@ -92,13 +92,99 @@ def rename_call(text, old, new):
 
 ONCHANGE2 = re.compile(r'\.onChange\(of:\s*([^)]*?)\)(\s*)\{\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s+in')
 
+def match_brace(text, open_index):
+    """Index of the brace matching text[open_index]."""
+    depth, i = 0, open_index
+    while i < len(text):
+        c = text[i]
+        if c == '{':
+            depth += 1
+        elif c == '}':
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return len(text) - 1
+
+def strip_ios27(text):
+    """Drop branches guarded by iOS 27 APIs the current SDK does not ship."""
+    text = re.sub(r'guard\s+#available\(iOS 27[^)]*\)', 'guard false', text)
+    out, i = '', 0
+    while True:
+        m = re.search(r'if\s+#available\(iOS 27[^)]*\)\s*\{', text[i:])
+        if not m:
+            out += text[i:]
+            break
+        start = i + m.start()
+        brace = i + m.end() - 1
+        end = match_brace(text, brace)
+        rest = text[end + 1:]
+        me = re.match(r'\s*else\s*\{', rest)
+        if me:
+            eb = end + 1 + me.end() - 1
+            eend = match_brace(text, eb)
+            out += text[i:start] + text[eb + 1:eend]
+            i = eend + 1
+        else:
+            out += text[i:start]
+            i = end + 1
+    return out
+
+def drop_initial_arg(text):
+    """Remove the , initial: <bool> argument of .onChange(...) calls (iOS 17 form)."""
+    out, i = '', 0
+    while True:
+        j = text.find('.onChange(', i)
+        if j < 0:
+            out += text[i:]
+            break
+        open_paren = j + len('.onChange')
+        depth, k = 0, open_paren
+        while k < len(text):
+            if text[k] == '(':
+                depth += 1
+            elif text[k] == ')':
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        params = text[open_paren + 1:k]
+        if ', initial:' in params:
+            import re as _re
+            params = _re.sub(r',\s*initial:\s*(?:true|false)', '', params)
+        out += text[i:open_paren + 1] + params + ')'
+        i = k + 1
+    return out
+
+def fill_empty_division(text):
+    """WindowCanvas.division loses its body when the iOS 27 branch is dropped."""
+    broken = 'static func division(in proxy: GeometryProxy) -> CGRect? {'
+    if broken in text:
+        idx = text.index(broken) + len(broken)
+        rest = text[idx:]
+        if rest.lstrip().startswith('}'):
+            text = text[:idx] + chr(10) + '    return nil' + text[idx:]
+    return text
+
 def transform_swift(text):
+    # iOS 27 API branches the shipping SDK cannot compile
+    text = strip_ios27(text)
+    text = fill_empty_division(text)
+    text = drop_initial_arg(text)
+    # onChange(of: x, initial: true) -> onChange(of: x)
+    text = re.sub(r'\.onChange\(of:\s*([^)]*?),\s*initial:\s*(?:true|false)\s*\)', r'.onChange(of: \1)', text)
+    # iOS 17 duplicates of iOS 16 APIs
+    text = text.replace('.navigationDestination(item:', '.piliNavigationDestination(item:')
+    text = text.replace('.buttonBorderShape(.circle)', '.buttonBorderShape(.capsule)')
+    text = text.replace('MagnifyGesture()', 'MagnificationGesture()')
+    text = text.replace('.magnification', '')
+
     # onChange with old/new -> piliOnChange
     text = ONCHANGE2.sub(lambda m: '.piliOnChange(of: %s)%s{ %s, %s in' % (m.group(1), m.group(2), m.group(3), m.group(4)), text)
     # decorative iOS 17/18 modifiers that have no iOS 16 equivalent
     text, _ = strip_call(text, '.symbolEffect')
     text = strip_content_transition(text)
-    for marker in ('.scrollTargetBehavior', '.defaultScrollAnchor', '.inspector', '.onKeyPress', '.focusEffectDisabled'):
+    for marker in ('.scrollTargetBehavior', '.defaultScrollAnchor', '.inspector', '.onKeyPress', '.focusEffectDisabled', '.listSectionSpacing', '.contentTransition'):
         text, _ = strip_call(text, marker)
     # renames
     text = rename_call(text, '.scrollTargetLayout', '.piliScrollTargetLayout')
