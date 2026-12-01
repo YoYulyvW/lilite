@@ -468,4 +468,3 @@ extension ShapeStyle where Self == Color {
 extension UIColor {
   static var piliSeparator: UIColor { .separator }
 }
-}
