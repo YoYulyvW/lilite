@@ -14,7 +14,7 @@ on:
         description: "runner flavour"
         type: choice
         options: [arm64, intel]
-        default: arm64
+        default: intel
   push:
     branches: [main]
     paths: ["port/scripts/**", ".github/workflows/ios16.yml"]
@@ -24,7 +24,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: lilite-ios16-${{ inputs.runner || 'arm64' }}
+  group: lilite-ios16
   cancel-in-progress: false   # a long media build must not be killed by a docs push
 
 env:
@@ -35,7 +35,7 @@ env:
 jobs:
   build:
     name: Port & Build
-    runs-on: ${{ inputs.runner == 'intel' && 'macos-26-intel' || 'macos-26' }}
+    runs-on: ${{ inputs.runner == 'arm64' && 'macos-26' || 'macos-26-intel' }}   # arm64 pool is congested; intel is the default
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
@@ -88,7 +88,7 @@ jobs:
         working-directory: upstream-src
         run: |
           set -o pipefail
-          if ! ./build.sh --release > ../build.log 2>&1; then
+          if ! bash ./build.sh --release > ../build.log 2>&1; then
             echo '===== build failed: errors ====='
             grep -nE 'error:|BUILD FAILED|The following build commands failed|fatal error' ../build.log | head -300 || true
             echo '===== tail ====='
