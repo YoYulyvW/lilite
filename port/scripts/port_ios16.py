@@ -131,7 +131,10 @@ def strip_ios27(text):
     return out
 
 def drop_initial_arg(text):
-    """Remove the , initial: <bool> argument of .onChange(...) calls (iOS 17 form)."""
+    """Rename .onChange( -> .piliOnChange( and strip any , initial: <bool> argument.
+
+    Parentheses inside string literals (interpolations) must not end the argument list.
+    """
     out, i = '', 0
     while True:
         j = text.find('.onChange(', i)
@@ -139,20 +142,28 @@ def drop_initial_arg(text):
             out += text[i:]
             break
         open_paren = j + len('.onChange')
-        depth, k = 0, open_paren
+        depth, k, in_str, esc = 0, open_paren, False, False
         while k < len(text):
-            if text[k] == '(':
+            c = text[k]
+            if in_str:
+                if esc:
+                    esc = False
+                elif c == chr(92):
+                    esc = True
+                elif c == chr(34):
+                    in_str = False
+            elif c == chr(34):
+                in_str = True
+            elif c == '(':
                 depth += 1
-            elif text[k] == ')':
+            elif c == ')':
                 depth -= 1
                 if depth == 0:
                     break
             k += 1
         params = text[open_paren + 1:k]
-        if ', initial:' in params:
-            import re as _re
-            params = _re.sub(r',\s*initial:\s*(?:true|false)', '', params)
-        out += text[i:open_paren + 1] + params + ')'
+        params = re.sub(r',\s*initial:\s*(?:true|false)', '', params)
+        out += text[i:j] + '.piliOnChange(' + params + ')'
         i = k + 1
     return out
 
@@ -166,6 +177,56 @@ def fill_empty_division(text):
             text = text[:idx] + chr(10) + '    return nil' + text[idx:]
     return text
 
+def delete_func_block(text, token):
+    """Remove the whole func declaration that contains token (brace balanced)."""
+    idx = text.find(token)
+    if idx < 0:
+        return text, False
+    fi = text.rfind('func ', 0, idx)
+    if fi < 0:
+        return text, False
+    ls = text.rfind(chr(10), 0, fi) + 1
+    j = text.find('{', fi)
+    if j < 0:
+        return text, False
+    end = match_brace(text, j)
+    k = end + 1
+    while k < len(text) and text[k] in chr(10):
+        k += 1
+    return text[:ls] + text[k:], True
+
+def surgical_fixes():
+    plans = [
+        ('Sources/PiliNative/Social/ReplyRichText.swift', ['primaryActionFor textItem: UITextItem', 'menuConfigurationFor textItem: UITextItem']),
+        ('Sources/PiliNative/Social/EmotePreview.swift', ['open: @escaping (URL) -> Void) -> UITextItem.MenuConfiguration']),
+        ('Sources/PiliNative/Playback/PlayerKeyboard.swift', ['_ press: KeyPress']),
+    ]
+    for rel, tokens in plans:
+        text = read(rel)
+        if not text:
+            continue
+        for token in tokens:
+            while True:
+                text, done = delete_func_block(text, token)
+                if not done:
+                    break
+        write(rel, text)
+        print('  removed iOS 17 func block(s): ' + rel)
+    rel = 'Sources/PiliNative/Social/Discussion.swift'
+    text = read(rel)
+    if text:
+        for old, new in (('.foregroundStyle(.tint)', '.foregroundColor(.accentColor)'),
+                         ('.foregroundStyle(.pink)', '.foregroundColor(.pink)'),
+                         ('.foregroundStyle(.secondary)', '.foregroundColor(.secondary)'),
+                         ('.foregroundStyle(.primary.opacity(0.85))', '.foregroundColor(.primary.opacity(0.85))')):
+            text = text.replace(old, new)
+        write(rel, text)
+    rel = 'Sources/PiliNative/Playback/MPVPlayer.swift'
+    text = read(rel)
+    if text and 'piliAssumeMain { picture?.invalidate() }' in text:
+        write(rel, text.replace('piliAssumeMain { picture?.invalidate() }', 'piliAssumeMain { self.picture?.invalidate() }'))
+        print('  deinit explicit self: ' + rel)
+
 def transform_swift(text):
     # iOS 27 API branches the shipping SDK cannot compile
     text = strip_ios27(text)
@@ -178,6 +239,12 @@ def transform_swift(text):
     text = text.replace('.buttonBorderShape(.circle)', '.buttonBorderShape(.capsule)')
     text = text.replace('MagnifyGesture()', 'MagnificationGesture()')
     text = text.replace('.magnification', '')
+    text = re.sub(r'[.]coordinateSpace[(][.]named[(]([^)]*)[)][)]', r'.coordinateSpace(name: \1)', text)
+    text = text.replace('.frame(in: .scrollView(axis: .vertical))', '.frame(in: .global)')
+    text = text.replace('.frame(in: .scrollView(axis: .horizontal))', '.frame(in: .global)')
+    text = text.replace('.frame(in: .scrollView)', '.frame(in: .global)')
+    text = text.replace('.separator)', '.piliSeparator)')
+    text = text.replace('v.startAnchor', 'magnificationStart')
 
     # onChange with old/new -> piliOnChange
     text = ONCHANGE2.sub(lambda m: '.piliOnChange(of: %s)%s{ %s, %s in' % (m.group(1), m.group(2), m.group(3), m.group(4)), text)
@@ -492,6 +559,7 @@ def main():
 
     # 4. Swift API rewrites
     rewrite_all(transform_swift, 'Sources', 'Wire', 'ArchiveKit', 'MediaKit')
+    surgical_fixes()
 
     # 5. hand-written replacements (keyframe pops, proxy client, update check)
     keyframe_pops()

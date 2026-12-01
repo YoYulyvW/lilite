@@ -392,3 +392,79 @@ private struct PiliNavigationDestination<Item: Hashable, D: View>: ViewModifier 
       .onChange(of: item) { value in if let value { last = value } }
   }
 }
+
+// MARK: - onChange overloads (any closure arity), safe-area EdgeInsets, corner radii
+
+extension View {
+  func piliOnChange<V: Equatable>(of value: V, _ action: @escaping (V) -> Void) -> some View {
+    modifier(PiliOnChange1(value: value, action: action))
+  }
+  func piliOnChange<V: Equatable>(of value: V, _ action: @escaping () -> Void) -> some View {
+    modifier(PiliOnChange0(value: value, action: action))
+  }
+  /// safeAreaPadding(_ insets: EdgeInsets) — iOS 17 overload.
+  func piliSafeAreaPadding(_ insets: EdgeInsets) -> some View {
+    padding(insets)
+  }
+}
+
+private struct PiliOnChange1<V: Equatable>: ViewModifier {
+  let value: V
+  let action: (V) -> Void
+  @State private var previous: V?
+  func body(content: Content) -> some View {
+    content
+      .onChange(of: value) { new in
+        previous = new
+        action(new)
+      }
+      .onAppear { if previous == nil { previous = value } }
+  }
+}
+
+private struct PiliOnChange0<V: Equatable>: ViewModifier {
+  let value: V
+  let action: () -> Void
+  func body(content: Content) -> some View {
+    content.onChange(of: value) { _ in action() }
+  }
+}
+
+/// SwiftUI's RectangleCornerRadii (iOS 17) and the matching UnevenRoundedRectangle init.
+struct RectangleCornerRadii: Equatable, Animatable {
+  var topLeading: CGFloat = 0
+  var bottomLeading: CGFloat = 0
+  var bottomTrailing: CGFloat = 0
+  var topTrailing: CGFloat = 0
+
+  init(topLeading: CGFloat = 0, bottomLeading: CGFloat = 0,
+       bottomTrailing: CGFloat = 0, topTrailing: CGFloat = 0) {
+    self.topLeading = topLeading
+    self.bottomLeading = bottomLeading
+    self.bottomTrailing = bottomTrailing
+    self.topTrailing = topTrailing
+  }
+
+  var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
+    get { AnimatablePair(AnimatablePair(topLeading, bottomLeading), AnimatablePair(bottomTrailing, topTrailing)) }
+    set {
+      topLeading = newValue.first.first
+      bottomLeading = newValue.first.second
+      bottomTrailing = newValue.second.first
+      topTrailing = newValue.second.second
+    }
+  }
+}
+
+extension UnevenRoundedRectangle {
+  init(cornerRadii: RectangleCornerRadii, style: RoundedCornerStyle = .circular) {
+    self.init(topLeadingRadius: cornerRadii.topLeading, bottomLeadingRadius: cornerRadii.bottomLeading,
+              bottomTrailingRadius: cornerRadii.bottomTrailing, topTrailingRadius: cornerRadii.topTrailing,
+              style: style)
+  }
+}
+
+extension Color {
+  /// iOS 17 Color.separator, under a name the old SDK cannot shadow.
+  static var piliSeparator: Color { Color(uiColor: .separator) }
+}
