@@ -228,6 +228,13 @@ def surgical_fixes():
         print('  deinit explicit self: ' + rel)
     exec(compile((HERE / "extra_fixes.py").read_text(), "extra_fixes.py", "exec"), globals())
     run_extra_fixes(read, write)
+    text = read('Sources/PiliNative/PiliNativeApp.swift')
+    if text:
+        old = 'if link == .appPage(.root) { returnHome(layout) } else { incoming[active] = IncomingRoute(link: link) }'
+        new = 'if link == .appPage(.root) {\n            returnHome(layout)\n          } else {\n            let route = IncomingRoute(link: link)\n            incoming[active] = route\n          }'
+        if old in text:
+            write('Sources/PiliNative/PiliNativeApp.swift', text.replace(old, new))
+            print('  PiliNativeApp url handler split')
 
 def transform_swift(text):
     # iOS 27 API branches the shipping SDK cannot compile
