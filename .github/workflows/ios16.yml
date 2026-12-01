@@ -29,6 +29,7 @@ concurrency:
 
 env:
   UPSTREAM: https://github.com/liuliuya2333/LiLite.git
+  PILI_FAST_BUILD: 1   # -O without whole-module-optimisation: parallel batches, far less runner time
   PILI_MPV_JOBS: 6
   XML_CATALOG_FILES: /usr/local/etc/xml/catalog
 
