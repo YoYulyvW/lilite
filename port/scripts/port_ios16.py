@@ -226,6 +226,8 @@ def surgical_fixes():
     if text and 'piliAssumeMain { picture?.invalidate() }' in text:
         write(rel, text.replace('piliAssumeMain { picture?.invalidate() }', 'piliAssumeMain { self.picture?.invalidate() }'))
         print('  deinit explicit self: ' + rel)
+    exec(compile((HERE / "extra_fixes.py").read_text(), "extra_fixes.py", "exec"), globals())
+    run_extra_fixes(read, write)
 
 def transform_swift(text):
     # iOS 27 API branches the shipping SDK cannot compile
@@ -244,7 +246,7 @@ def transform_swift(text):
     text = text.replace('.frame(in: .scrollView(axis: .horizontal))', '.frame(in: .global)')
     text = text.replace('.frame(in: .scrollView)', '.frame(in: .global)')
     text = text.replace('.separator)', '.piliSeparator)')
-    text = text.replace('v.startAnchor', 'magnificationStart')
+    pass
 
     # onChange with old/new -> piliOnChange
     text = ONCHANGE2.sub(lambda m: '.piliOnChange(of: %s)%s{ %s, %s in' % (m.group(1), m.group(2), m.group(3), m.group(4)), text)

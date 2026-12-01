@@ -68,7 +68,7 @@ jobs:
             ~/.cache/piliplus-native
             upstream-src/MediaKit/Vendor
             upstream-src/FirebaseSDK
-          key: lilite-media-${{ runner.os }}-${{ hashFiles('upstream-src/MediaKit/build-*.sh', 'upstream-src/MediaKit/build-*.py', 'upstream-src/Tools/firebase_sdk.py') }}
+          key: lilite-media-${{ runner.os }}-${{ hashFiles('upstream-src/MediaKit/build-*.sh', 'upstream-src/MediaKit/build-*.py', 'upstream-src/Tools/firebase_sdk.py') }}-${{ github.run_id }}
           restore-keys: |
             lilite-media-${{ runner.os }}-
 

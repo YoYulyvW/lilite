@@ -356,10 +356,6 @@ extension PiliProxyConfig {
 import Network
 #endif
 
-extension Color {
-  /// iOS 17 exposes Color.separator; iOS 16 keeps the UIKit colour.
-  static var separator: Color { Color(uiColor: .separator) }
-}
 
 extension View {
   /// navigationDestination(item:) (iOS 17) bridged onto isPresented + the last non-nil item.
@@ -464,7 +460,12 @@ extension UnevenRoundedRectangle {
   }
 }
 
-extension Color {
+extension ShapeStyle where Self == Color {
   /// iOS 17 Color.separator, under a name the old SDK cannot shadow.
   static var piliSeparator: Color { Color(uiColor: .separator) }
+}
+
+extension UIColor {
+  static var piliSeparator: UIColor { .separator }
+}
 }
