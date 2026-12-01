@@ -68,9 +68,10 @@ jobs:
       - name: Install build tools
         run: |
           set -euo pipefail
-          python3 -m pip install --user --quiet meson ninja
-          brew install pkg-config >/dev/null 2>&1 || brew upgrade pkg-config >/dev/null 2>&1 || true
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          brew list meson >/dev/null 2>&1 || brew install meson
+          brew list ninja >/dev/null 2>&1 || brew install ninja
+          brew list pkg-config >/dev/null 2>&1 || brew install pkg-config
           meson --version; ninja --version; pkg-config --version
 
       - name: Apply iOS 16.4 port
