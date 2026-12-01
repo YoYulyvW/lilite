@@ -247,7 +247,7 @@ def transform_swift(text):
     text = text.replace('.frame(in: .scrollView)', '.frame(in: .global)')
     text = text.replace('.separator)', '.piliSeparator)')
     text = text.replace('(.separator,', '(.piliSeparator,')
-    text = text.replace('.background {', '.background(alignment: .center) {')
+
     pass
 
     # onChange with old/new -> piliOnChange
@@ -564,6 +564,14 @@ def main():
     # 4. Swift API rewrites
     rewrite_all(transform_swift, 'Sources', 'Wire', 'ArchiveKit', 'MediaKit')
     surgical_fixes()
+    # SwiftUI .background { } closure form needs the alignment argument on iOS 16.
+    # Only the app target: the generated protobuf code has a `background` property.
+    for path in (ROOT / 'Sources').rglob('*.swift'):
+        old = path.read_text(encoding='utf-8', errors='ignore')
+        new = old.replace('.background {', '.background(alignment: .center) {')
+        if new != old:
+            path.write_text(new, encoding='utf-8')
+
 
     # 5. hand-written replacements (keyframe pops, proxy client, update check)
     keyframe_pops()
