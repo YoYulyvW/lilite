@@ -707,7 +707,7 @@ def fix_url_handler(read, write):
     method = ('  private func handleOpenURL(_ url: URL) {' + nl
               + '    if OfficialAppHandoff.shared.returnedToSender(url) { return }' + nl
               + '    guard let link = SharedLink.parse(url.absoluteString) else { return }' + nl
-              + '    if link == .appPage(.root) { returnHome(layout) } else { incoming[active] = IncomingRoute(link: link) }' + nl
+              + '    if link == .appPage(.root) { returnHome(NavigationLayout.read(layoutData)) } else { incoming[active] = IncomingRoute(link: link) }' + nl
               + '  }' + nl + nl)
     text = text[:i] + '        .onOpenURL(perform: handleOpenURL)' + text[block_end:]
     text = text[:body_pos] + method + text[body_pos:]
