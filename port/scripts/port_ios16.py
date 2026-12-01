@@ -247,6 +247,8 @@ def transform_swift(text):
     text = text.replace('.frame(in: .scrollView)', '.frame(in: .global)')
     text = text.replace('.separator)', '.piliSeparator)')
     text = text.replace('(.separator,', '(.piliSeparator,')
+    text = text.replace('proxy.reservedRegions(kind: .occlusion).filter(\.isActive).map(\.frame)', '[] as [CGRect]')
+    text = text.replace('proxy.reservedRegions(kind: .division).filter(\.isActive).map(\.frame)', '[] as [CGRect]')
 
     pass
 
