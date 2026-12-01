@@ -29,7 +29,7 @@ env:
 jobs:
   build:
     name: Port & Build
-    runs-on: macos-15
+    runs-on: macos-26   # arm64 + Xcode 26; macos-15 queue was failing to acquire a runner
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
