@@ -1,0 +1,507 @@
+#!/usr/bin/env python3
+"""LiLite -> iOS 16.4 port transformer (idempotent).
+
+Usage: python3 port_ios16.py <upstream-source-dir> [--repo OWNER/NAME] [--build N]
+
+Steps:
+  1. deployment targets: xcodeproj, Package.swift (app + sub packages), MediaKit build triples
+  2. Observation (@Observable) -> Combine (ObservableObject + @Published)
+  3. iOS 17/18 SwiftUI + Network APIs -> compat shims in Sources/PiliNative/Compat/IOS16Compat.swift
+  4. in-app update check -> this fork's releases, with build-number comparison
+"""
+import os, re, sys, pathlib
+
+REPO = 'YoYulyvW/lilite'
+BUILD = 0
+args = [a for a in sys.argv[1:] if not a.startswith('--')]
+if '--repo' in sys.argv: REPO = sys.argv[sys.argv.index('--repo') + 1]
+if '--build' in sys.argv: BUILD = int(sys.argv[sys.argv.index('--build') + 1])
+ROOT = pathlib.Path(args[0] if args else '.').resolve()
+HERE = pathlib.Path(__file__).resolve().parent
+errors, warnings = [], []
+
+def read(rel):
+    p = ROOT / rel
+    if not p.exists():
+        errors.append('missing file: ' + rel)
+        return ''
+    return p.read_text(encoding='utf-8')
+
+def write(rel, text):
+    (ROOT / rel).write_text(text, encoding='utf-8')
+
+def sub_file(rel, old, new, required=True):
+    text = read(rel)
+    if not text:
+        return
+    if old in text:
+        write(rel, text.replace(old, new))
+    elif new in text:
+        return
+    elif required:
+        errors.append(rel + ': pattern not found: ' + old[:70].replace(chr(10), ' '))
+
+def swift_files(*roots):
+    seen = []
+    for r in roots:
+        base = ROOT / r
+        if not base.exists():
+            continue
+        for p in base.rglob('*.swift'):
+            if any(x in p.parts for x in ('build', '.build', 'dist', 'Compat')):
+                continue
+            seen.append(p)
+    return seen
+
+def rewrite_all(fn, *roots):
+    for p in swift_files(*roots):
+        old = p.read_text(encoding='utf-8', errors='ignore')
+        new = fn(old)
+        if new != old:
+            p.write_text(new, encoding='utf-8')
+
+def strip_call(text, marker):
+    """Remove every .marker(...) call (balanced parens); returns (text, count)."""
+    out, i, count = [], 0, 0
+    while True:
+        j = text.find(marker, i)
+        if j < 0:
+            out.append(text[i:])
+            break
+        k = j + len(marker)
+        if k < len(text) and text[k] != '(':
+            out.append(text[i:k])
+            i = k
+            continue
+        depth, m = 0, k
+        while m < len(text):
+            if text[m] == '(':
+                depth += 1
+            elif text[m] == ')':
+                depth -= 1
+                if depth == 0:
+                    break
+            m += 1
+        out.append(text[i:j])
+        i = m + 1
+        count += 1
+    return ''.join(out), count
+
+def rename_call(text, old, new):
+    return text.replace(old + '(', new + '(')
+
+ONCHANGE2 = re.compile(r'\.onChange\(of:\s*([^)]*?)\)(\s*)\{\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s+in')
+
+def transform_swift(text):
+    # onChange with old/new -> piliOnChange
+    text = ONCHANGE2.sub(lambda m: '.piliOnChange(of: %s)%s{ %s, %s in' % (m.group(1), m.group(2), m.group(3), m.group(4)), text)
+    # decorative iOS 17/18 modifiers that have no iOS 16 equivalent
+    text, _ = strip_call(text, '.symbolEffect')
+    text = strip_content_transition(text)
+    for marker in ('.scrollTargetBehavior', '.defaultScrollAnchor', '.inspector', '.onKeyPress', '.focusEffectDisabled'):
+        text, _ = strip_call(text, marker)
+    # renames
+    text = rename_call(text, '.scrollTargetLayout', '.piliScrollTargetLayout')
+    text = rename_call(text, '.scrollClipDisabled', '.piliScrollClipDisabled')
+    text = rename_call(text, '.scrollPosition', '.piliScrollPosition')
+    text = rename_call(text, '.safeAreaPadding', '.piliSafeAreaPadding')
+    text = rename_call(text, '.containerRelativeFrame', '.piliContainerRelativeFrame')
+    text = rename_call(text, '.onGeometryChange', '.piliOnGeometryChange')
+    text = rename_call(text, '.sensoryFeedback', '.piliSensoryFeedback')
+    text = rename_call(text, '.snappy', '.piliSnappy')
+    text = rename_call(text, '.bouncy', '.piliBouncy')
+    text = rename_call(text, '.smooth', '.piliSmooth')
+    text = text.replace('.toolbarTitleDisplayMode(', '.navigationBarTitleDisplayMode(')
+    text = text.replace('MainActor.assumeIsolated', 'piliAssumeMain')
+    text = text.replace('@Bindable var', '@PiliBindable var')
+    text = text.replace('.animation(.spring(duration:', '.animation(.piliBouncy(duration:')
+    return text
+
+def scan_lines(text):
+    """Per-line brace depth + whether the line starts inside a string literal."""
+    depths, instrs = [], []
+    depth, i, n, line_start = 0, 0, len(text), True
+    instr = intriple = esc = comment = False
+    while i < n:
+        c = text[i]
+        if line_start:
+            depths.append(depth)
+            instrs.append(instr or intriple)
+            line_start = False
+        if c == chr(10):
+            comment = False
+            line_start = True
+            i += 1
+            continue
+        if comment:
+            i += 1
+            continue
+        if intriple:
+            if text.startswith(chr(34) * 3, i):
+                intriple = False
+                i += 3
+                continue
+            i += 1
+            continue
+        if instr:
+            if esc:
+                esc = False
+            elif c == chr(92):
+                esc = True
+            elif c == chr(34):
+                instr = False
+            i += 1
+            continue
+        if text.startswith(chr(34) * 3, i):
+            intriple = True
+            i += 3
+            continue
+        if c == chr(34):
+            instr = True
+            i += 1
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            comment = True
+            i += 2
+            continue
+        if c == '{':
+            depth += 1
+        elif c == '}':
+            depth -= 1
+        i += 1
+    return depths, instrs
+
+PROP = re.compile(r'^(\s*)((?:@\w+(?:\([^)]*\))?\s+)*)((?:(?:private|fileprivate|internal|public|open)(?:\(set\))?\s+)*)(var|let)\b')
+
+def convert_observable(rel):
+    text = read(rel)
+    if not text or '@Observable' not in text:
+        return
+    lines = text.split(chr(10))
+    depths, instrs = scan_lines(text)
+    did = 0
+    while True:
+        obs = None
+        for i, line in enumerate(lines):
+            if re.search(r'@Observable\b', line):
+                obs = i
+                break
+        if obs is None:
+            break
+        cls = obs if re.search(r'\bclass\s+\w+', lines[obs]) else None
+        if cls is None:
+            for k in range(obs + 1, min(obs + 4, len(lines))):
+                if re.search(r'\bclass\s+\w+', lines[k]):
+                    cls = k
+                    break
+        if cls is None:
+            errors.append(rel + ': @Observable without class near line %d' % (obs + 1))
+            lines[obs] = re.sub(r'@Observable\s*', '', lines[obs]) if lines[obs].strip() == '@Observable' else lines[obs]
+            break
+        decl = lines[cls]
+        if 'ObservableObject' not in decl:
+            brace = decl.index('{')
+            head, tail = decl[:brace].rstrip(), decl[brace:]
+            head = head + (', ObservableObject ' if ':' in head.split('class', 1)[1] else ': ObservableObject ')
+            lines[cls] = head + tail
+            did += 1
+        deleted = False
+        if lines[obs].strip() == '@Observable':
+            del lines[obs]
+            deleted = True
+        else:
+            lines[obs] = re.sub(r'@Observable\s*', '', lines[obs])
+            if lines[obs].lstrip().startswith('class '):
+                pass
+        if deleted and cls > obs:
+            cls -= 1
+        base = depths[cls] if cls < len(depths) else 0
+        end = len(lines)
+        for k in range(cls + 1, len(lines)):
+            if k < len(depths) and depths[k] == base:
+                end = k
+                break
+        for k in range(cls + 1, min(end, len(lines))):
+            line = lines[k]
+            if '@ObservationIgnored' in line:
+                lines[k] = re.sub(r'@ObservationIgnored\s+', '', line)
+                continue
+            if k >= len(depths) or depths[k] != base + 1 or (k < len(instrs) and instrs[k]):
+                continue
+            m = PROP.match(line)
+            if not m or m.group(4) != 'var':
+                continue
+            stripped = line.strip()
+            if re.search(r'\b(static|class)\b', m.group(3) + stripped.split('var', 1)[0]):
+                continue
+            computed = False
+            if '{' in stripped:
+                tail = stripped.split('{', 1)[1].strip()
+                if tail.startswith('didSet') or tail.startswith('willSet'):
+                    computed = False
+                elif tail:
+                    computed = True
+                else:
+                    nxt = ''
+                    for q in range(k + 1, len(lines)):
+                        if lines[q].strip():
+                            nxt = lines[q].strip()
+                            break
+                    computed = not (nxt.startswith('didSet') or nxt.startswith('willSet'))
+            if computed:
+                continue
+            lines[k] = m.group(1) + '@Published ' + line.lstrip()
+    out = chr(10).join(lines)
+    if 'import Combine' not in out:
+        out = re.sub(r'(^import [^\n]+\n)', r'\1import Combine\n', out, count=1)
+    out = out.replace('import Observation', 'import Combine')
+    write(rel, out)
+    print('  observable -> ObservableObject: %s (%d)' % (rel, did))
+
+def strip_content_transition(text):
+    out, i = [], 0
+    while True:
+        j = text.find('.contentTransition(', i)
+        if j < 0:
+            out.append(text[i:])
+            break
+        k = j + len('.contentTransition(')
+        depth, m = 1, k
+        while m < len(text) and depth:
+            if text[m] == '(':
+                depth += 1
+            elif text[m] == ')':
+                depth -= 1
+            m += 1
+        inner = text[k:m - 1]
+        if '.symbolEffect(' in inner or '.numericText(' in inner:
+            out.append(text[i:j])
+        else:
+            out.append(text[i:m])
+        i = m
+    return ''.join(out)
+
+def keyframe_pops():
+    plans = {
+        'Sources/PiliNative/Playback/EngagementBar.swift': '.piliPop(trigger: pulse, lit: lit)',
+        'Sources/PiliNative/Social/Discussion.swift': '.piliPopUp(trigger: active)',
+    }
+    for rel, replacement in plans.items():
+        text = read(rel)
+        if not text:
+            continue
+        i = text.find('.keyframeAnimator(')
+        if i < 0:
+            if '.piliPop' in text:
+                continue
+            errors.append(rel + ': no keyframeAnimator found')
+            continue
+        m = text.find('(', i)
+        depth, k = 0, m
+        while k < len(text):
+            if text[k] == '(':
+                depth += 1
+            elif text[k] == ')':
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        k += 1
+        while k < len(text) and text[k] in ' \t\n':
+            k += 1
+        if k < len(text) and text[k] == '{':
+            depth, m2 = 0, k
+            while m2 < len(text):
+                if text[m2] == '{':
+                    depth += 1
+                elif text[m2] == '}':
+                    depth -= 1
+                    if depth == 0:
+                        break
+                m2 += 1
+            k = m2 + 1
+        rest = text[k:]
+        lead = len(rest) - len(rest.lstrip())
+        k += lead
+        if text.startswith('keyframes:', k):
+            k += len('keyframes:')
+            while k < len(text) and text[k] in ' \t\n':
+                k += 1
+            if k < len(text) and text[k] == '{':
+                depth, m3 = 0, k
+                while m3 < len(text):
+                    if text[m3] == '{':
+                        depth += 1
+                    elif text[m3] == '}':
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    m3 += 1
+                k = m3 + 1
+        write(rel, text[:i] + replacement + text[k:])
+        print('  keyframe animator -> %s: %s' % (replacement, rel))
+def discover_observable_classes():
+    names = set()
+    for p in swift_files('Sources', 'Wire', 'ArchiveKit', 'MediaKit'):
+        t = p.read_text(encoding='utf-8', errors='ignore')
+        for m in re.finditer(r'@Observable\b[\s\S]{0,200}?\bclass\s+(\w+)', t):
+            names.add(m.group(1))
+    return names
+
+def state_wrappers(classes):
+    if not classes:
+        return
+    alt = '|'.join(sorted(classes))
+    with_type = re.compile(r'@State((?:\s+(?:private|fileprivate))?)\s+var\s+(\w+)\s*:\s*(' + alt + r')\s*=')
+    from_init = re.compile(r'@State((?:\s+(?:private|fileprivate))?)\s+var\s+(\w+)(?:\s*:\s*' + alt + r')?\s*=\s*(' + alt + r')\(')
+    for p in swift_files('Sources'):
+        old = p.read_text(encoding='utf-8', errors='ignore')
+        new = with_type.sub(lambda m: '@StateObject%s var %s: %s =' % (m.group(1), m.group(2), m.group(3)), old)
+        new = from_init.sub(lambda m: '@StateObject%s var %s = %s(' % (m.group(1), m.group(2), m.group(3)), new)
+        if new != old:
+            p.write_text(new, encoding='utf-8')
+            print('  @State -> @StateObject: %s' % p.relative_to(ROOT))
+def main():
+    # 1. deployment targets
+    sub_file('LiLite.xcodeproj/project.pbxproj', 'IPHONEOS_DEPLOYMENT_TARGET = 17.0;', 'IPHONEOS_DEPLOYMENT_TARGET = 16.4;')
+    sub_file('Package.swift', '.iOS("17.0")', '.iOS("16.4")')
+    for rel in ('Wire/Package.swift', 'ArchiveKit/Package.swift', 'MediaKit/Package.swift'):
+        sub_file(rel, 'platforms: [.iOS(.v17), .macOS(.v13)]', 'platforms: [.iOS(.v16), .macOS(.v13)]', required=False)
+        sub_file(rel, 'platforms: [.iOS(.v17)]', 'platforms: [.iOS(.v16)]', required=False)
+    for rel in ('MediaKit/build-mpv.py', 'MediaKit/build-subtitles.py'):
+        sub_file(rel, 'arm64-apple-ios17.0', 'arm64-apple-ios16.4')
+        sub_file(rel, '-platform_version,ios,17.0', '-platform_version,ios,16.4', required=False)
+    sub_file('MediaKit/build-decoder-libs.sh', 'triple=arm64-apple-ios17.0', 'triple=arm64-apple-ios16.4')
+    sub_file('MediaKit/build-decoder-libs.sh', '-platform_version,ios,17.0', '-platform_version,ios,16.4', required=False)
+    sub_file('MediaKit/build-dav1d.sh', 'arm64-apple-ios17.0', 'arm64-apple-ios16.4', required=False)
+
+    # 2. Observation -> Combine
+    classes = discover_observable_classes()
+    for p in swift_files('Sources', 'Wire', 'ArchiveKit', 'MediaKit'):
+        if '@Observable' in p.read_text(encoding='utf-8', errors='ignore'):
+            convert_observable(str(p.relative_to(ROOT)).replace(os.sep, '/'))
+    state_wrappers(classes)
+
+    # 3. compat layer
+    compat = ROOT / 'Sources/PiliNative/Compat/IOS16Compat.swift'
+    compat.parent.mkdir(parents=True, exist_ok=True)
+    compat.write_text((HERE / 'iOS16Compat.swift').read_text(encoding='utf-8'), encoding='utf-8')
+    print('  compat layer -> Sources/PiliNative/Compat/IOS16Compat.swift')
+
+    # 4. Swift API rewrites
+    rewrite_all(transform_swift, 'Sources', 'Wire', 'ArchiveKit', 'MediaKit')
+
+    # 5. hand-written replacements (keyframe pops, proxy client, update check)
+    keyframe_pops()
+    proxy_client()
+    update_check()
+
+    if warnings:
+        print('WARN:')
+        for w in warnings:
+            print('  -', w)
+    if errors:
+        print('ERRORS:')
+        for e in errors:
+            print('  -', e)
+        sys.exit(1)
+    print('OK: LiLite iOS 16.4 port applied ->', ROOT)
+
+def proxy_client():
+    rel = 'Sources/PiliNative/Network/HTTP11Connection.swift'
+    text = read(rel)
+    if not text:
+        return
+    text = text.replace('-> ProxyConfiguration?', '-> PiliProxyConfig?')
+    text = text.replace('var proxy: ProxyConfiguration', 'var proxy: PiliProxyConfig')
+    text = text.replace('ProxyConfiguration?', 'PiliProxyConfig?')
+    text = text.replace('proxy: ProxyConfiguration', 'proxy: PiliProxyConfig')
+    text = text.replace(chr(10) + '      proxy = .init(httpCONNECTProxy: endpoint)',
+                        chr(10) + '      proxy = PiliProxyConfig(httpConnect: host, port: p)')
+    text = text.replace(chr(10) + '      proxy = .init(socksv5Proxy: endpoint)',
+                        chr(10) + '      proxy = PiliProxyConfig(socks5: host, port: p)')
+    text = text.replace('    proxy.allowFailover = false' + chr(10), '')
+    text = text.replace('      proxy.applyCredential(username: user, password: password)',
+                        '      proxy.username = user' + chr(10) + '      proxy.password = password')
+    text = text.replace('var config = ProxyConfiguration(' + chr(10) +
+                        '        httpCONNECTProxy: .hostPort(host: .init(proxy.host), port: port))',
+                        'var config = PiliProxyConfig(httpConnect: proxy.host, port: n)')
+    text = text.replace('      config.allowFailover = false' + chr(10), '')
+    old_ctx = ('    if let proxy {' + chr(10) +
+               '      let context = NWParameters.PrivacyContext(description: "PiliNative.HTTP11.proxy")' + chr(10) +
+               '      context.disableLogging()' + chr(10) +
+               '      context.proxyConfigurations = [proxy]' + chr(10) +
+               '      parameters.setPrivacyContext(context)' + chr(10) +
+               '    }')
+    new_ctx = ('    // iOS 16 has no proxy support on NWParameters: connect directly there.' + chr(10) +
+               '    if #available(iOS 17.0, *), let proxy, let native = proxy.native {' + chr(10) +
+               '      let context = NWParameters.PrivacyContext(description: "PiliNative.HTTP11.proxy")' + chr(10) +
+               '      context.disableLogging()' + chr(10) +
+               '      context.proxyConfigurations = [native]' + chr(10) +
+               '      parameters.setPrivacyContext(context)' + chr(10) +
+               '    }' + chr(10) +
+               '    _ = proxy')
+    if old_ctx in text:
+        text = text.replace(old_ctx, new_ctx)
+    elif 'proxy.native' not in text:
+        warnings.append('HTTP11 proxy block not found (already ported?)')
+    write(rel, text)
+    print('  proxy client -> PiliProxyConfig')
+
+UPDATE_STRUCT = '''struct UpstreamRelease: Codable, Identifiable {
+  let tag_name: String, created_at: Date, body: String?, draft: Bool?, prerelease: Bool?
+  var id: String { tag_name }
+  /// The iOS 16.4 build repository that publishes the IPAs this app installs.
+  static let lilite = URL(string: "https://github.com/%%REPO%%")!
+  static let project = lilite
+  /// Installed version and build number; a release tagged above it is offered as an update.
+  static let pinned = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+  static let pinnedBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0") ?? 0
+  static let pinnedDate = Date(timeIntervalSince1970: 1793691286)
+  var page: URL { Self.project.appendingPathComponent("releases/tag").appendingPathComponent(tag_name) }
+  /// Tags look like v1.0.26 or v1.0.26-b1012 (this repository appends its build number).
+  static func parse(_ tag: String) -> (version: [Int], build: Int)? {
+    var s = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+    var build = 0
+    if let r = s.range(of: "-b", options: .backwards) {
+      build = Int(s[r.upperBound...].prefix { $0.isNumber }) ?? 0
+      s = String(s[s.startIndex..<r.lowerBound])
+    }
+    let fields = s.components(separatedBy: ".")
+    guard !fields.isEmpty, fields.count <= 6,
+      fields.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } && Int($0) != nil }) else { return nil }
+    return (fields.compactMap(Int.init), build)
+  }
+  var newer: Bool {
+    guard let a = Self.parse(tag_name), let b = Self.parse(Self.pinned) else {
+      return created_at > Self.pinnedDate && tag_name != Self.pinned
+    }
+    for index in 0..<max(a.version.count, b.version.count) {
+      let x = a.version.indices.contains(index) ? a.version[index] : 0
+      let y = b.version.indices.contains(index) ? b.version[index] : 0
+      if x != y { return x > y }
+    }
+    return a.build > Self.pinnedBuild
+  }
+}
+'''
+
+def update_check():
+    rel = 'Sources/PiliNative/Settings/ReleaseUpdates.swift'
+    text = read(rel)
+    if not text:
+        return
+    marker = 'struct UpstreamRelease: Codable, Identifiable {'
+    end = text.find('@MainActor final class ReleaseUpdates')
+    if marker in text and end > 0:
+        text = text[:text.index(marker)] + UPDATE_STRUCT.replace('%%REPO%%', REPO) + text[end:]
+    else:
+        errors.append('ReleaseUpdates.swift: cannot locate UpstreamRelease struct')
+    text = text.replace('https://api.github.com/repos/liuliuya2333/LiLite/releases?per_page=1',
+                        'https://api.github.com/repos/' + REPO + '/releases?per_page=10')
+    text = text.replace('liuliuya2333/LiLite', REPO)
+    write(rel, text)
+    print('  update check -> ' + REPO)
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,168 @@
+name: Build iOS 16.4 IPA (auto-sync upstream)
+
+# Every run: clone upstream liuliuya2333/LiLite at HEAD -> apply the iOS 16.4 port -> build ->
+# publish an unsigned IPA. Upstream releases therefore flow through automatically.
+# The ported full source is pushed to the ios16 branch; the in-app update check reads the
+# releases of this repository.
+
+on:
+  schedule:
+    - cron: "0 4 * * *"        # daily 04:00 UTC (12:00 Beijing)
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["port/**", ".github/workflows/ios16.yml"]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: lilite-ios16
+  cancel-in-progress: true
+
+env:
+  UPSTREAM: https://github.com/liuliuya2333/LiLite.git
+  PILI_MPV_JOBS: 6
+  XML_CATALOG_FILES: /usr/local/etc/xml/catalog
+
+jobs:
+  build:
+    name: Port & Build
+    runs-on: macos-15
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch upstream
+        run: |
+          set -euo pipefail
+          rm -rf upstream-src
+          git clone --depth 1 "$UPSTREAM" upstream-src
+          cd upstream-src
+          echo "UPSTREAM_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          echo "upstream: $(git log -1 --format='%h %s')"
+
+      - name: Version and build number
+        run: |
+          set -euo pipefail
+          PLIST=upstream-src/Resources/Info.plist
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST")
+          BUILD_NO=$((1000 + ${GITHUB_RUN_NUMBER:-0}))
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NO" "$PLIST"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "BUILD_NO=$BUILD_NO" >> "$GITHUB_ENV"
+          echo "building LiLite $VERSION build $BUILD_NO"
+
+      - name: Restore media and Firebase caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/piliplus-native
+            upstream-src/MediaKit/Vendor
+            upstream-src/FirebaseSDK
+          key: lilite-media-${{ runner.os }}-${{ hashFiles('upstream-src/MediaKit/build-*.sh', 'upstream-src/MediaKit/build-*.py', 'upstream-src/Tools/firebase_sdk.py') }}
+          restore-keys: |
+            lilite-media-${{ runner.os }}-
+
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user --quiet meson ninja
+          brew install pkg-config >/dev/null 2>&1 || brew upgrade pkg-config >/dev/null 2>&1 || true
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          meson --version; ninja --version; pkg-config --version
+
+      - name: Apply iOS 16.4 port
+        run: |
+          python3 port/scripts/port_ios16.py upstream-src --repo "${{ github.repository }}" --build "${{ env.BUILD_NO }}"
+
+      - name: Build unsigned IPA
+        working-directory: upstream-src
+        run: |
+          set -o pipefail
+          if ! ./build.sh --release > ../build.log 2>&1; then
+            echo '===== build failed: errors ====='
+            grep -nE 'error:|BUILD FAILED|The following build commands failed|fatal error' ../build.log | head -300 || true
+            echo '===== tail ====='
+            tail -80 ../build.log
+            exit 1
+          fi
+          tail -5 ../build.log
+          ls -la dist/
+
+      - name: Package IPA
+        working-directory: upstream-src
+        run: |
+          set -euo pipefail
+          SRC=$(ls dist/*.ipa | head -1)
+          IPA="LiLite-ios16.4-${VERSION}-b${BUILD_NO}.ipa"
+          cp "$SRC" "$IPA"
+          shasum -a 256 "$IPA" | tee SHA256SUMS.txt
+          echo "IPA=$IPA" >> "$GITHUB_ENV"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiLite-ios16.4-${{ env.VERSION }}-b${{ env.BUILD_NO }}-${{ env.UPSTREAM_SHA }}
+          path: |
+            upstream-src/LiLite-ios16.4-*.ipa
+            upstream-src/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v${{ env.VERSION }}-b${{ env.BUILD_NO }}"
+          {
+            echo "基于上游 liuliuya2333/LiLite ${{ env.UPSTREAM_SHA }} 自动构建的 iOS 16.4 未签名 IPA。"
+            echo
+            echo "- 版本: ${{ env.VERSION }} (build ${{ env.BUILD_NO }})"
+            echo "- 构建时间: $(date -u '+%Y-%m-%d %H:%M UTC')"
+            echo '- 安装: AltStore / SideStore / Sideloadly 重签名安装；TrollStore 支持的系统可直接安装'
+            echo '- 源码分支: ios16'
+          } > NOTES.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "upstream-src/${{ env.IPA }}" upstream-src/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --notes-file NOTES.md
+          else
+            gh release create "$TAG" --title "LiLite iOS 16.4 ${{ env.VERSION }} (b${{ env.BUILD_NO }})" --notes-file NOTES.md \
+              "upstream-src/${{ env.IPA }}" upstream-src/SHA256SUMS.txt
+          fi
+
+      - name: Push ported source to branch ios16
+        run: |
+          set -euo pipefail
+          cd upstream-src
+          rm -rf Payload *.ipa SHA256SUMS.txt build dist .github/workflows
+          git checkout --orphan ios16
+          git add -A
+          git -c user.name='github-actions' -c user.email='github-actions@users.noreply.github.com' \
+            commit -qm "iOS 16.4 port of upstream ${{ env.UPSTREAM_SHA }} (${{ env.VERSION }} build ${{ env.BUILD_NO }})"
+          git push --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ios16
+        continue-on-error: true
+
+      - name: Open issue when the port breaks
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo '上游更新后 iOS 16.4 移植构建失败，port/scripts/port_ios16.py 需要更新。'
+            echo
+            echo "运行日志: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > issue-body.md
+          gh issue create \
+            --title "上游更新后 iOS 16.4 移植构建失败 ($(date -u '+%F'))" \
+            --body-file issue-body.md || true
