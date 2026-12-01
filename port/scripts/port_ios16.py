@@ -202,8 +202,15 @@ def convert_observable(rel):
         if 'ObservableObject' not in decl:
             brace = decl.index('{')
             head, tail = decl[:brace].rstrip(), decl[brace:]
-            head = head + (', ObservableObject ' if ':' in head.split('class', 1)[1] else ': ObservableObject ')
-            lines[cls] = head + tail
+            where = ''
+            if ' where ' in head:
+                head, where = head.split(' where ', 1)
+                where = ' where ' + where
+            after = head.split('class', 1)[1]
+            after = __import__('re').sub(r'<[^<>]*>', '', after)   # generic constraints are not inheritance
+            has_super = ':' in after
+            head = head + (', ObservableObject' if has_super else ': ObservableObject')
+            lines[cls] = head + where + ' ' + tail
             did += 1
         deleted = False
         if lines[obs].strip() == '@Observable':
@@ -252,9 +259,18 @@ def convert_observable(rel):
                 continue
             lines[k] = m.group(1) + '@Published ' + line.lstrip()
     out = chr(10).join(lines)
+    out = out.replace('import Observation', 'import Combine')
+    seen = set()
+    dedup = []
+    for line in out.split(chr(10)):
+        if line.strip() == 'import Combine':
+            if 'combine' in seen:
+                continue
+            seen.add('combine')
+        dedup.append(line)
+    out = chr(10).join(dedup)
     if 'import Combine' not in out:
         out = re.sub(r'(^import [^\n]+\n)', r'\1import Combine\n', out, count=1)
-    out = out.replace('import Observation', 'import Combine')
     write(rel, out)
     print('  observable -> ObservableObject: %s (%d)' % (rel, did))
 

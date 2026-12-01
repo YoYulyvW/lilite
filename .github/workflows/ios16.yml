@@ -170,10 +170,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           {
-            echo '上游更新后 iOS 16.4 移植构建失败，port/scripts/port_ios16.py 需要更新。'
+            echo 'iOS 16.4 移植构建失败。'
+            echo
+            if [ -f build.log ]; then
+              echo '```'
+              grep -E 'error:|FAILED:|The following build commands failed' build.log | head -40 || tail -40 build.log
+              echo '```'
+            fi
             echo
             echo "运行日志: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           } > issue-body.md
+          # close older duplicate failure issues so the newest one is always the current status
+          gh issue list --state open --search 'iOS 16.4 移植构建失败 in:title' --json number --jq '.[].number' 2>/dev/null | while read -r n; do gh issue close "$n" -c "已被更新的失败取代" || true; done
           gh issue create \
             --title "上游更新后 iOS 16.4 移植构建失败 ($(date -u '+%F'))" \
             --body-file issue-body.md || true
