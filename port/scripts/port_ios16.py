@@ -228,13 +228,7 @@ def surgical_fixes():
         print('  deinit explicit self: ' + rel)
     exec(compile((HERE / "extra_fixes.py").read_text(), "extra_fixes.py", "exec"), globals())
     run_extra_fixes(read, write)
-    text = read('Sources/PiliNative/PiliNativeApp.swift')
-    if text:
-        old = 'if link == .appPage(.root) { returnHome(layout) } else { incoming[active] = IncomingRoute(link: link) }'
-        new = 'if link == .appPage(.root) {\n            returnHome(layout)\n          } else {\n            let route = IncomingRoute(link: link)\n            incoming[active] = route\n          }'
-        if old in text:
-            write('Sources/PiliNative/PiliNativeApp.swift', text.replace(old, new))
-            print('  PiliNativeApp url handler split')
+    fix_url_handler(read, write)
 
 def transform_swift(text):
     # iOS 27 API branches the shipping SDK cannot compile
@@ -694,5 +688,25 @@ def update_check():
     write(rel, text)
     print('  update check -> ' + REPO)
 
+def fix_url_handler(read, write):
+    text = read('Sources/PiliNative/PiliNativeApp.swift')
+    if not text:
+        return
+    if 'handleOpenURL(url)' in text:
+        text = text.replace('        .onOpenURL { url in handleOpenURL(url) }', '        .onOpenURL { url in' + chr(10) + '          if OfficialAppHandoff.shared.returnedToSender(url) { return }' + chr(10) + '          guard let link = SharedLink.parse(url.absoluteString) else { return }' + chr(10) + '          let isRoot: Bool = link == .appPage(.root)' + chr(10) + '          if isRoot {' + chr(10) + '            returnHome(layout)' + chr(10) + '          } else {' + chr(10) + '            let route: IncomingRoute = IncomingRoute(link: link)' + chr(10) + '            incoming[active] = route' + chr(10) + '          }' + chr(10) + '        }')
+    old = 'if link == .appPage(.root) { returnHome(layout) } else { incoming[active] = IncomingRoute(link: link) }'
+    new = ('let isRoot: Bool = link == .appPage(.root)' + chr(10)
+           + '          if isRoot {' + chr(10)
+           + '            returnHome(layout)' + chr(10)
+           + '          } else {' + chr(10)
+           + '            let route: IncomingRoute = IncomingRoute(link: link)' + chr(10)
+           + '            incoming[active] = route' + chr(10)
+           + '          }')
+    if old in text:
+        text = text.replace(old, new)
+    write('Sources/PiliNative/PiliNativeApp.swift', text)
+    print('  PiliNativeApp: URL handler typed')
+
 if __name__ == '__main__':
     main()
+
