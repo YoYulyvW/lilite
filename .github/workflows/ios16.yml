@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["port/**", ".github/workflows/ios16.yml"]
+    paths: ["port/scripts/**", ".github/workflows/ios16.yml"]
 
 permissions:
   contents: write
@@ -19,7 +19,7 @@ permissions:
 
 concurrency:
   group: lilite-ios16
-  cancel-in-progress: true
+  cancel-in-progress: false   # a long media build must not be killed by a docs push
 
 env:
   UPSTREAM: https://github.com/liuliuya2333/LiLite.git
