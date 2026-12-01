@@ -20,9 +20,36 @@ API_NEW = '''  // iOS 16 has no NWProxy on NWParameters: keep the URLSession pro
     ]
   }'''
 
-FEED_A = '.background { Color(uiColor: .systemGroupedBackground).ignoresSafeArea() }'
-FEED_B = '.background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())'
-FEED_C = '.background(alignment: .center) { Color(uiColor: .systemGroupedBackground).ignoresSafeArea() }'
+FEED_TITLES = [
+    ('.background { Color(uiColor: .systemGroupedBackground).ignoresSafeArea() }',
+     '.background(alignment: .center) { Color(uiColor: .systemGroupedBackground).ignoresSafeArea() }'),
+    ('.background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())',
+     '.background(alignment: .center) { Color(uiColor: .systemGroupedBackground).ignoresSafeArea() }'),
+]
+
+CATALOG_OLD = '.navigationTitle((name.map { $0 + "的" } ?? "") + "舰队" + (total.map { "（" + String($0) + "）" } ?? ""))'
+CATALOG_NEW = '.navigationTitle(catalogTitle)'
+CATALOG_PROP = '''  /// Extracted from the body: the inline expression blew the type checker's budget.
+  private var catalogTitle: String {
+    (name.map { $0 + "的" } ?? "") + "舰队" + (total.map { "（" + String($0) + "）" } ?? "")
+  }
+'''
+
+REL_OLD = '.navigationTitle(alsoFollowsCreator ? "我关注的" + (total.map(String.init) ?? "") + "人也关注了" + (remoteName ?? "TA") : (remoteName.map { "我与" + $0 + "的" } ?? "") + "共同关注")'
+REL_NEW = '.navigationTitle(listTitle)'
+REL_PROP = '''  /// Extracted from the body: the inline expression blew the type checker's budget.
+  private var listTitle: String {
+    alsoFollowsCreator
+      ? "我关注的" + (total.map(String.init) ?? "") + "人也关注了" + (remoteName ?? "TA")
+      : (remoteName.map { "我与" + $0 + "的" } ?? "") + "共同关注"
+  }
+'''
+
+def _insert_before(text, marker, insertion):
+    idx = text.find(marker)
+    if idx < 0:
+        return text, False
+    return text[:idx] + insertion + text[idx:], True
 
 def run_extra_fixes(read, write):
     def edit(rel, pairs, label=''):
@@ -36,7 +63,7 @@ def run_extra_fixes(read, write):
             write(rel, text)
             print('  patched ' + rel + (' (' + label + ')' if label else ''))
 
-    edit('Sources/PiliNative/Library/Feed.swift', [(FEED_A, FEED_C), (FEED_B, FEED_C)], 'background')
+    edit('Sources/PiliNative/Library/Feed.swift', FEED_TITLES, 'background')
     edit('Sources/PiliNative/Library/HistoryLibrary.swift',
          [('title: { type in type == "all"', 'title: { (type: String) in type == "all"')], 'closure type')
     edit('Sources/PiliNative/Playback/PlayerKeyboard.swift',
@@ -50,3 +77,23 @@ def run_extra_fixes(read, write):
          [('screen.sampleBufferRenderer.flush(removingDisplayedImage: true)', 'screen.flush()'),
           ('let renderer = screen.sampleBufferRenderer', 'let renderer = screen'),
           ('renderer.flush(removingDisplayedImage: true)', 'renderer.flush()')], 'AVSampleBufferDisplayLayer')
+
+    # type-check budget: lift the two long navigationTitle expressions out of the bodies
+    text = read('Sources/PiliNative/Social/CreatorCatalog.swift')
+    if text and CATALOG_OLD in text:
+        text = text.replace(CATALOG_OLD, CATALOG_NEW)
+        text, ok = _insert_before(text, 'struct CreatorGuards: View {' + chr(10), '')
+        idx = text.find('struct CreatorGuards: View {')
+        body = text.find('  var body: some View {', idx)
+        if body > 0:
+            text = text[:body] + CATALOG_PROP + text[body:]
+            write('Sources/PiliNative/Social/CreatorCatalog.swift', text)
+            print('  patched CreatorCatalog (title extracted)')
+    text = read('Sources/PiliNative/Social/CreatorRelations.swift')
+    if text and REL_OLD in text:
+        text = text.replace(REL_OLD, REL_NEW)
+        body = text.find('  var body: some View {')
+        if body > 0:
+            text = text[:body] + REL_PROP + text[body:]
+            write('Sources/PiliNative/Social/CreatorRelations.swift', text)
+            print('  patched CreatorRelations (title extracted)')
