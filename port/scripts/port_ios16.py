@@ -229,6 +229,7 @@ def surgical_fixes():
     exec(compile((HERE / "extra_fixes.py").read_text(), "extra_fixes.py", "exec"), globals())
     run_extra_fixes(read, write)
     fix_url_handler(read, write)
+    fix_app_body(read, write)
 
 def transform_swift(text):
     # iOS 27 API branches the shipping SDK cannot compile
@@ -572,6 +573,7 @@ def main():
     for path in (ROOT / 'Sources').rglob('*.swift'):
         old = path.read_text(encoding='utf-8', errors='ignore')
         new = old.replace('.background {', '.background(alignment: .center) {')
+        new = new.replace('== .background(alignment: .center) {', '== .background {')
         if new != old:
             path.write_text(new, encoding='utf-8')
 
@@ -713,6 +715,52 @@ def fix_url_handler(read, write):
     text = text[:body_pos] + method + text[body_pos:]
     write('Sources/PiliNative/PiliNativeApp.swift', text)
     print('  PiliNativeApp: onOpenURL moved into a method')
+
+
+def fix_app_body(read, write):
+    text = read('Sources/PiliNative/PiliNativeApp.swift')
+    if not text or 'appScene(' in text:
+        return
+    nl = chr(10)
+    key = '    WindowGroup {'
+    i = text.find(key)
+    if i < 0:
+        return
+    # find the matching brace of WindowGroup
+    open_idx = i + len(key) - 1
+    depth, k = 0, open_idx
+    while k < len(text):
+        c = text[k]
+        if c == '{':
+            depth += 1
+        elif c == '}':
+            depth -= 1
+            if depth == 0:
+                break
+        k += 1
+    inner = text[open_idx + 1:k]
+    lines = inner.split(nl)
+    try:
+        start = next(n for n, l in enumerate(lines) if 'MainNavShell(' in l)
+    except StopIteration:
+        return
+    head = lines[:start]
+    chain = [l for l in lines[start:] if l.strip()]
+    if not chain:
+        return
+    chain = [(l[2:] if l.startswith('      ') else l) for l in chain]
+    new_inner = nl.join(head + [
+        '      appScene(layout: layout, typeface: typeface)',
+    ]) + nl + '    '
+    method = ('  @ViewBuilder' + nl
+              + '  private func appScene(layout: NavigationLayout, typeface: TypefaceChoice) -> some View {' + nl
+              + nl.join('    ' + l for l in chain) + nl
+              + '  }' + nl + nl)
+    body_at = text.find('  var body: some Scene {')
+    text = text[:open_idx + 1] + new_inner + text[k:]
+    text = text[:body_at] + method + text[body_at:]
+    write('Sources/PiliNative/PiliNativeApp.swift', text)
+    print('  PiliNativeApp: scene chain extracted into appScene()')
 
 if __name__ == '__main__':
     main()
