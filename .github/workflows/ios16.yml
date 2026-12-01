@@ -79,6 +79,10 @@ jobs:
           brew list ninja >/dev/null 2>&1 || brew install ninja
           brew list pkg-config >/dev/null 2>&1 || brew install pkg-config
           meson --version; ninja --version; pkg-config --version
+          # libplacebo generates its shaders with a Python script that needs jinja2 (upstream README notes it)
+          PY=$(python3 -c 'import sys; print(sys.executable)')
+          "$PY" -m pip install --break-system-packages --quiet jinja2
+          "$PY" -c 'import jinja2; print("jinja2", jinja2.__version__)'
 
       - name: Apply iOS 16.4 port
         run: |
