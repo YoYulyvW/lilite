@@ -9,6 +9,12 @@ on:
   schedule:
     - cron: "0 4 * * *"        # daily 04:00 UTC (12:00 Beijing)
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "runner flavour"
+        type: choice
+        options: [arm64, intel]
+        default: arm64
   push:
     branches: [main]
     paths: ["port/scripts/**", ".github/workflows/ios16.yml"]
@@ -18,7 +24,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: lilite-ios16
+  group: lilite-ios16-${{ inputs.runner || 'arm64' }}
   cancel-in-progress: false   # a long media build must not be killed by a docs push
 
 env:
@@ -29,7 +35,7 @@ env:
 jobs:
   build:
     name: Port & Build
-    runs-on: macos-26   # arm64 + Xcode 26; macos-15 queue was failing to acquire a runner
+    runs-on: ${{ inputs.runner == 'intel' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
