@@ -246,6 +246,7 @@ def transform_swift(text):
     text = text.replace('.frame(in: .scrollView(axis: .horizontal))', '.frame(in: .global)')
     text = text.replace('.frame(in: .scrollView)', '.frame(in: .global)')
     text = text.replace('.separator)', '.piliSeparator)')
+    text = text.replace('(.separator,', '(.piliSeparator,')
     pass
 
     # onChange with old/new -> piliOnChange

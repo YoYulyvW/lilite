@@ -1,4 +1,4 @@
-# Extra hand-written replacements that are easier to keep as literal text.
+# Hand-written replacements kept as literal text (easier to review than escapes).
 
 API_OLD = '''  #if canImport(Network)
     func apply(to config: URLSessionConfiguration) {
@@ -15,33 +15,38 @@ API_NEW = '''  // iOS 16 has no NWProxy on NWParameters: keep the URLSession pro
     guard enabled, let n = UInt16(port), n > 0 else { return }
     let h = host.trimmingCharacters(in: .whitespaces)
     config.connectionProxyDictionary = [
-      \"HTTPEnable\": true, \"HTTPProxy\": h, \"HTTPPort\": Int(n),
-      \"HTTPSEnable\": true, \"HTTPSProxy\": h, \"HTTPSPort\": Int(n)
+      "HTTPEnable": true, "HTTPProxy": h, "HTTPPort": Int(n),
+      "HTTPSEnable": true, "HTTPSProxy": h, "HTTPSPort": Int(n)
     ]
   }'''
 
+FEED_A = '.background { Color(uiColor: .systemGroupedBackground).ignoresSafeArea() }'
+FEED_B = '.background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())'
+FEED_C = '.background(alignment: .center) { Color(uiColor: .systemGroupedBackground).ignoresSafeArea() }'
+
 def run_extra_fixes(read, write):
-    text = read('Sources/PiliNative/Library/Feed.swift')
-    if text:
-        text = text.replace('.background { Color(uiColor: .systemGroupedBackground).ignoresSafeArea() }',
-                            '.background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())')
-        write('Sources/PiliNative/Library/Feed.swift', text)
-    text = read('Sources/PiliNative/Library/HistoryLibrary.swift')
-    if text:
-        text = text.replace('title: { type in type == \"all\"', 'title: { (type: String) in type == \"all\"')
-        write('Sources/PiliNative/Library/HistoryLibrary.swift', text)
-    text = read('Sources/PiliNative/Playback/PlayerKeyboard.swift')
-    if text:
-        text = text.replace('.focusable(' + chr(10) + '      enabled && foreground' + chr(10) + '    )', '')
-        text = text.replace('.focusable(enabled && foreground)', '')
-        write('Sources/PiliNative/Playback/PlayerKeyboard.swift', text)
-    text = read('Sources/PiliNative/Network/APIProxy.swift')
-    if text and API_OLD in text:
-        write('Sources/PiliNative/Network/APIProxy.swift', text.replace(API_OLD, API_NEW))
-        print('  APIProxy.apply -> connectionProxyDictionary')
-    text = read('Sources/PiliNative/Playback/PlayerViewport.swift')
-    if text and 'magnificationStart' in text:
-        text = text.replace('anchor: CGPoint(x: magnificationStart.x, y: magnificationStart.y), size: size,',
-                            'anchor: CGPoint(x: size.width / 2, y: size.height / 2), size: size,')
-        write('Sources/PiliNative/Playback/PlayerViewport.swift', text)
-        print('  viewport zoom anchor -> centre')
+    def edit(rel, pairs, label=''):
+        text = read(rel)
+        if not text:
+            return
+        before = text
+        for old, new in pairs:
+            text = text.replace(old, new)
+        if text != before:
+            write(rel, text)
+            print('  patched ' + rel + (' (' + label + ')' if label else ''))
+
+    edit('Sources/PiliNative/Library/Feed.swift', [(FEED_A, FEED_C), (FEED_B, FEED_C)], 'background')
+    edit('Sources/PiliNative/Library/HistoryLibrary.swift',
+         [('title: { type in type == "all"', 'title: { (type: String) in type == "all"')], 'closure type')
+    edit('Sources/PiliNative/Playback/PlayerKeyboard.swift',
+         [('.focusable(' + chr(10) + '      enabled && foreground' + chr(10) + '    )', ''),
+          ('.focusable(enabled && foreground)', '')], 'no key focus')
+    edit('Sources/PiliNative/Network/APIProxy.swift', [(API_OLD, API_NEW)], 'proxy dictionary')
+    edit('Sources/PiliNative/Playback/PlayerViewport.swift',
+         [('anchor: CGPoint(x: v.startAnchor.x, y: v.startAnchor.y), size: size,',
+           'anchor: CGPoint(x: size.width / 2, y: size.height / 2), size: size,')], 'zoom anchor')
+    edit('Sources/PiliNative/Timing/ClockPicture.swift',
+         [('screen.sampleBufferRenderer.flush(removingDisplayedImage: true)', 'screen.flush()'),
+          ('let renderer = screen.sampleBufferRenderer', 'let renderer = screen'),
+          ('renderer.flush(removingDisplayedImage: true)', 'renderer.flush()')], 'AVSampleBufferDisplayLayer')
