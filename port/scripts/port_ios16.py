@@ -690,22 +690,29 @@ def update_check():
 
 def fix_url_handler(read, write):
     text = read('Sources/PiliNative/PiliNativeApp.swift')
-    if not text:
+    if not text or 'handleOpenURL(_ url: URL)' in text:
         return
-    if 'handleOpenURL(url)' in text:
-        text = text.replace('        .onOpenURL { url in handleOpenURL(url) }', '        .onOpenURL { url in' + chr(10) + '          if OfficialAppHandoff.shared.returnedToSender(url) { return }' + chr(10) + '          guard let link = SharedLink.parse(url.absoluteString) else { return }' + chr(10) + '          let isRoot: Bool = link == .appPage(.root)' + chr(10) + '          if isRoot {' + chr(10) + '            returnHome(layout)' + chr(10) + '          } else {' + chr(10) + '            let route: IncomingRoute = IncomingRoute(link: link)' + chr(10) + '            incoming[active] = route' + chr(10) + '          }' + chr(10) + '        }')
-    old = 'if link == .appPage(.root) { returnHome(layout) } else { incoming[active] = IncomingRoute(link: link) }'
-    new = ('let isRoot: Bool = link == .appPage(.root)' + chr(10)
-           + '          if isRoot {' + chr(10)
-           + '            returnHome(layout)' + chr(10)
-           + '          } else {' + chr(10)
-           + '            let route: IncomingRoute = IncomingRoute(link: link)' + chr(10)
-           + '            incoming[active] = route' + chr(10)
-           + '          }')
-    if old in text:
-        text = text.replace(old, new)
+    i = text.find('        .onOpenURL { url in')
+    if i < 0:
+        return
+    j = text.find(chr(10) + '        }', i)
+    if j < 0:
+        return
+    block_end = j + len(chr(10) + '        }')
+    struct_pos = text.rfind('struct ', 0, i)
+    body_pos = text.find('  var body:', struct_pos)
+    if body_pos < 0:
+        return
+    nl = chr(10)
+    method = ('  private func handleOpenURL(_ url: URL) {' + nl
+              + '    if OfficialAppHandoff.shared.returnedToSender(url) { return }' + nl
+              + '    guard let link = SharedLink.parse(url.absoluteString) else { return }' + nl
+              + '    if link == .appPage(.root) { returnHome(layout) } else { incoming[active] = IncomingRoute(link: link) }' + nl
+              + '  }' + nl + nl)
+    text = text[:i] + '        .onOpenURL(perform: handleOpenURL)' + text[block_end:]
+    text = text[:body_pos] + method + text[body_pos:]
     write('Sources/PiliNative/PiliNativeApp.swift', text)
-    print('  PiliNativeApp: URL handler typed')
+    print('  PiliNativeApp: onOpenURL moved into a method')
 
 if __name__ == '__main__':
     main()
