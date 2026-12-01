@@ -61,7 +61,8 @@ jobs:
           echo "building LiLite $VERSION build $BUILD_NO"
 
       - name: Restore media and Firebase caches
-        uses: actions/cache@v4
+        id: media-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cache/piliplus-native
@@ -83,6 +84,16 @@ jobs:
           PY=$(python3 -c 'import sys; print(sys.executable)')
           "$PY" -m pip install --break-system-packages --quiet jinja2
           "$PY" -c 'import jinja2; print("jinja2", jinja2.__version__)'
+
+      - name: Save media and Firebase caches
+        if: always() && steps.media-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cache/piliplus-native
+            upstream-src/MediaKit/Vendor
+            upstream-src/FirebaseSDK
+          key: ${{ steps.media-cache.outputs.cache-primary-key }}
 
       - name: Apply iOS 16.4 port
         run: |
