@@ -78,6 +78,11 @@ def run_extra_fixes(read, write):
           ('let renderer = screen.sampleBufferRenderer', 'let renderer = screen'),
           ('renderer.flush(removingDisplayedImage: true)', 'renderer.flush()')], 'AVSampleBufferDisplayLayer')
 
+    # iOS 16: the hand-written HTTP/1.1 client times out (-1001 on device); use URLSession.
+    edit('Sources/PiliNative/Network/HTTP11Connection.swift',
+         [('    if HTTP11Message.requiresSystemSession(',
+           '    if #unavailable(iOS 17.0) || HTTP11Message.requiresSystemSession(')], 'http11 fallback')
+
     # iOS 16 has no scrollTargetBehavior(.paging): make the channel pager a UIScrollView pager.
     edit('Sources/PiliNative/Library/RetainedDeck.swift',
          [('.scrollIndicators(.hidden)', '.scrollIndicators(.hidden)' + chr(10) + '        .background(PiliPagingEnabler().frame(width: 0, height: 0))')], 'paging')
