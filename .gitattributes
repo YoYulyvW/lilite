@@ -1,0 +1,15 @@
+*.sh text eol=lf
+*.swift text eol=lf
+*.cmd text eol=crlf
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.plist text eol=lf
+*.yml text eol=lf
+*.resolved text eol=lf
+*.modulemap text eol=lf
+*.h text eol=lf
+*.c text eol=lf
+*.m text eol=lf
+*.txt text eol=lf
+Sources/PiliNative/Notices/* -whitespace

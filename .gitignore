@@ -1,0 +1,23 @@
+.build/
+__pycache__/
+*.py[cod]
+.swiftpm/
+.bsp/
+dist/
+# Xcode build output and staged inputs (./build.sh --prepare)
+/build/
+/FirebaseSDK/
+/MediaKit/Vendor/
+xcuserdata/
+.DS_Store
+*.ipa
+*.mobileprovision
+*.p12
+*.p8
+!Package.resolved
+!ArchiveKit/Package.resolved
+!ArchiveKit/Tests/
+!ArchiveKit/Tests/**
+!Wire/Package.resolved
+!Wire/Tests/
+!Wire/Tests/**
