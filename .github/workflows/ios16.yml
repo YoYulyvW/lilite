@@ -123,24 +123,6 @@ jobs:
           shasum -a 256 "$IPA" | tee SHA256SUMS.txt
           echo "IPA=$IPA" >> "$GITHUB_ENV"
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: LiLite-ios16.4-${{ env.VERSION }}-b${{ env.BUILD_NO }}-${{ env.UPSTREAM_SHA }}
-          path: |
-            upstream-src/LiLite-ios16.4-*.ipa
-            upstream-src/SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload build log on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log
-          path: build.log
-          if-no-files-found: ignore
-
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -162,6 +144,25 @@ jobs:
             gh release create "$TAG" --title "LiLite iOS 16.4 ${{ env.VERSION }} (b${{ env.BUILD_NO }})" --notes-file NOTES.md \
               "upstream-src/${{ env.IPA }}" upstream-src/SHA256SUMS.txt
           fi
+
+      - name: Upload artifact
+        continue-on-error: true   # GitHub artifact service times out; the release is the deliverable
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiLite-ios16.4-${{ env.VERSION }}-b${{ env.BUILD_NO }}-${{ env.UPSTREAM_SHA }}
+          path: |
+            upstream-src/LiLite-ios16.4-*.ipa
+            upstream-src/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
 
       - name: Push ported source to branch ios16
         run: |
