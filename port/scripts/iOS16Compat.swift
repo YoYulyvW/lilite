@@ -146,7 +146,9 @@ extension View {
 
   /// containerRelativeFrame (iOS 17): size the view to its scroll container.
   func piliContainerRelativeFrame(_ axes: Axis.Set, alignment: Alignment = .center) -> some View {
-    modifier(PiliContainerRelative(axes: axes, alignment: alignment))
+    // Inside a paging ScrollView the view's own geometry is the content size, so measuring it
+    // would collapse every page to zero width. A pager page is the screen.
+    modifier(PiliContainerRelative(axes: axes, alignment: alignment, fixedWidth: axes.contains(.horizontal) ? UIScreen.main.bounds.width : nil))
   }
   func piliContainerRelativeFrame(
     _ axes: Axis.Set, alignment: Alignment = .center, _ length: @escaping (CGFloat, Axis) -> CGFloat
@@ -159,12 +161,13 @@ private struct PiliContainerRelative: ViewModifier {
   let axes: Axis.Set
   let alignment: Alignment
   var length: ((CGFloat, Axis) -> CGFloat)?
+  var fixedWidth: CGFloat?
   @State private var container: CGSize = .zero
 
   func body(content: Content) -> some View {
     content
       .frame(
-        width: axes.contains(.horizontal) ? (length?(container.width, .horizontal) ?? container.width) : nil,
+        width: axes.contains(.horizontal) ? (length?(container.width, .horizontal) ?? fixedWidth ?? container.width) : nil,
         height: axes.contains(.vertical) ? (length?(container.height, .vertical) ?? container.height) : nil,
         alignment: alignment
       )
@@ -467,4 +470,28 @@ extension ShapeStyle where Self == Color {
 
 extension UIColor {
   static var piliSeparator: UIColor { .separator }
+}
+
+
+// MARK: - Paging (iOS 17 scrollTargetBehavior(.paging) has no iOS 16 equivalent)
+
+/// Turns the enclosing UIScrollView into a paging one. Drop it inside a horizontal pager page.
+struct PiliPagingEnabler: UIViewRepresentable {
+  func makeUIView(context: Context) -> UIView { PiliPagingProbe() }
+  func updateUIView(_ uiView: UIView, context: Context) {}
+}
+
+private final class PiliPagingProbe: UIView {
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    var node: UIView? = superview
+    while let current = node {
+      if let scroll = current as? UIScrollView {
+        scroll.isPagingEnabled = true
+        scroll.bounces = true
+        return
+      }
+      node = current.superview
+    }
+  }
 }

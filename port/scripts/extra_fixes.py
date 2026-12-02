@@ -78,6 +78,10 @@ def run_extra_fixes(read, write):
           ('let renderer = screen.sampleBufferRenderer', 'let renderer = screen'),
           ('renderer.flush(removingDisplayedImage: true)', 'renderer.flush()')], 'AVSampleBufferDisplayLayer')
 
+    # iOS 16 has no scrollTargetBehavior(.paging): make the channel pager a UIScrollView pager.
+    edit('Sources/PiliNative/Library/RetainedDeck.swift',
+         [('.scrollIndicators(.hidden)', '.scrollIndicators(.hidden)' + chr(10) + '        .background(PiliPagingEnabler().frame(width: 0, height: 0))')], 'paging')
+
     # type-check budget: lift the two long navigationTitle expressions out of the bodies
     text = read('Sources/PiliNative/Social/CreatorCatalog.swift')
     if text and CATALOG_OLD in text:
