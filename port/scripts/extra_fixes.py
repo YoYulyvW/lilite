@@ -82,6 +82,32 @@ def run_extra_fixes(read, write):
     edit('Sources/PiliNative/Library/RetainedDeck.swift',
          [('.scrollIndicators(.hidden)', '.scrollIndicators(.hidden)' + chr(10) + '        .background(PiliPagingEnabler().frame(width: 0, height: 0))')], 'paging')
 
+    # iOS 16 has no paging ScrollView behaviour: use the page TabView, which pages natively.
+    text = read('Sources/PiliNative/Library/RetainedDeck.swift')
+    if text and 'if swipe {' in text:
+        nl = chr(10)
+        i = text.index('      if swipe {')
+        depth, k = 0, text.index('{', i)
+        while k < len(text):
+            c = text[k]
+            if c == '{':
+                depth += 1
+            elif c == '}':
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        body = ('      TabView(selection: $selection) {' + nl
+                + '        ForEach(choices, id: ' + chr(92) + '.self) { choice in' + nl
+                + '          page(choice).tag(choice)' + nl
+                + '        }' + nl
+                + '      }' + nl
+                + '      .tabViewStyle(.page(indexDisplayMode: .never))' + nl
+                + '      .background(alignment: .center) { LeadingEdgeNavigation(fullWidth: true).frame(width: 0, height: 0) }')
+        text = text[:i] + body + text[k + 1:]
+        write('Sources/PiliNative/Library/RetainedDeck.swift', text)
+        print('  RetainedDeck: paging ScrollView -> page TabView')
+
     # type-check budget: lift the two long navigationTitle expressions out of the bodies
     text = read('Sources/PiliNative/Social/CreatorCatalog.swift')
     if text and CATALOG_OLD in text:

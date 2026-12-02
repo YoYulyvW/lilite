@@ -185,41 +185,70 @@ private struct PiliContainerRelative: ViewModifier {
 
 extension View {
   func piliOnGeometryChange<T: Equatable>(
-    for type: T.Type, of transform: @escaping (GeometryProxy) -> T, action: @escaping (T, T) -> Void
+    for type: T.Type, of transform: @escaping (PiliGeometry) -> T, action: @escaping (T, T) -> Void
   ) -> some View {
     modifier(PiliGeometryChange(transform: transform, action: action))
   }
+
+  func piliOnGeometryChange<T: Equatable>(
+    for type: T.Type, of transform: @escaping (PiliGeometry) -> T, action: @escaping (T) -> Void
+  ) -> some View {
+    piliOnGeometryChange(for: type, of: transform) { _, new in action(new) }
+  }
 }
 
-private struct PiliGeometryValue<T: Equatable>: Equatable { let value: T }
+/// GeometryProxy stand-in for iOS 16, fed by a UIKit size probe instead of preferences.
+struct PiliGeometry {
+  var size: CGSize = .zero
+  var safeAreaInsets: EdgeInsets = EdgeInsets()
+  func frame(in space: CoordinateSpace) -> CGRect { CGRect(origin: .zero, size: size) }
+  func frame(in space: PiliNamedSpace) -> CGRect { CGRect(origin: .zero, size: size) }
+}
 
-private struct PiliGeometryKey<T: Equatable>: PreferenceKey {
-  static var defaultValue: PiliGeometryValue<T>? { nil }
-  static func reduce(value: inout PiliGeometryValue<T>?, nextValue: () -> PiliGeometryValue<T>?) {
-    if let next = nextValue() { value = next }
+struct PiliNamedSpace { static func named(_ n: String) -> PiliNamedSpace { PiliNamedSpace() } }
+
+private struct PiliSizeProbe: UIViewRepresentable {
+  let onSize: (CGSize, EdgeInsets) -> Void
+  func makeUIView(context: Context) -> Probe {
+    let v = Probe()
+    v.onSize = onSize
+    return v
+  }
+  func updateUIView(_ uiView: Probe, context: Context) { uiView.onSize = onSize }
+
+  final class Probe: UIView {
+    var onSize: ((CGSize, EdgeInsets) -> Void)?
+    private var last: CGSize = CGSize(width: -1, height: -1)
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      guard bounds.size != last, bounds.size.width > 0 else { return }
+      last = bounds.size
+      let insets = window?.safeAreaInsets ?? .zero
+      onSize?(bounds.size, EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
+    }
   }
 }
 
 private struct PiliGeometryChange<T: Equatable>: ViewModifier {
-  let transform: (GeometryProxy) -> T
+  let transform: (PiliGeometry) -> T
   let action: (T, T) -> Void
   @State private var last: T?
 
   func body(content: Content) -> some View {
-    content
-      .background(
-        GeometryReader { g in
-          Color.clear.preference(key: PiliGeometryKey<T>.self, value: PiliGeometryValue(value: transform(g)))
-        }
-      )
-      .onPreferenceChange(PiliGeometryKey<T>.self) { new in
-        guard let new = new else { return }
+    content.background(
+      PiliSizeProbe { size, insets in
+        var geometry = PiliGeometry()
+        geometry.size = size
+        geometry.safeAreaInsets = insets
+        let value = transform(geometry)
         if let old = last {
-          if old != new.value { last = new.value; action(old, new.value) }
+          if old != value { last = value; action(old, value) }
         } else {
-          last = new.value
+          last = value
+          action(value, value)
         }
       }
+    )
   }
 }
 
