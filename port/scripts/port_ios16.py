@@ -578,6 +578,9 @@ def main():
             path.write_text(new, encoding='utf-8')
 
 
+    # 4b. the IPA verifier asserts the upstream deployment target
+    sub_file('Tools/inspect_ipa.py', 'declared==(17,0,0)', 'declared==(16,4,0)', required=False)
+
     # 5. hand-written replacements (keyframe pops, proxy client, update check)
     keyframe_pops()
     proxy_client()
